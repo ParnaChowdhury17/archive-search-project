@@ -18,8 +18,8 @@ export type SearchResult = {
 
 // The OCR step sometimes wrapped the transcript in assistant chatter
 // ("...Here it is:", "Let me know if I can help...") and markdown bold marks.
-const LEAD_IN =
-  /^[\s\S]{0,300}?(?:here it is|here is the [a-z ]*text|text extracted from the image(?: using ocr)? is)\s*:\s*/i;
+// A lead-in is cut only up to its first colon, and only if it names the OCR step.
+const LEAD_IN = /^[^:]{0,250}?\b(?:here it is|here is|extracted|as written|transcri\w*|ocr)\b[^:]{0,80}:\s*/i;
 const SIGN_OFF = /\s*(?:please )?let me know if (?:i can|you need)[\s\S]*$/i;
 
 export function cleanOcr(text: string | null): string {
@@ -28,6 +28,7 @@ export function cleanOcr(text: string | null): string {
     .replace(LEAD_IN, "")
     .replace(SIGN_OFF, "")
     .replace(/\*\*|__/g, "")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1")
     .replace(/[ \t]+/g, " ")
     .trim();
 }
