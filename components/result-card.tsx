@@ -1,4 +1,4 @@
-import { cleanOcr, pageLabel, type SearchResult } from "@/lib/archive";
+import { cleanOcr, displayTitle, pageLabel, type SearchResult } from "@/lib/archive";
 
 type ResultCardProps = {
   result: SearchResult;
@@ -15,10 +15,10 @@ export function ResultCard({ result, onOpen }: ResultCardProps) {
       >
         <div className="flex items-start justify-between gap-4">
           <h3 className="line-clamp-2 text-lg font-bold tracking-tight text-neutral-100 transition-colors group-hover:text-purple-400 md:text-xl">
-            {cleanOcr(result.headline) || "Untitled clipping"}
+            {displayTitle(result)}
           </h3>
           <span
-            title="How closely this passage matches your search"
+            title="How closely this passage matches the meaning of your search"
             className="flex shrink-0 items-center gap-1.5 rounded-full border border-purple-500/20 bg-purple-500/10 px-2.5 py-1 text-xs font-semibold text-purple-300 tabular-nums"
           >
             <span className="size-1.5 rounded-full bg-purple-400" />
@@ -32,6 +32,14 @@ export function ResultCard({ result, onOpen }: ResultCardProps) {
           <span className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-purple-300">
             {result.year}
           </span>
+          {result.keyword_match && (
+            <span
+              title="This passage contains all of your search words"
+              className="rounded border border-teal-400/20 bg-teal-400/10 px-2 py-0.5 text-[10px] text-teal-300"
+            >
+              Exact words
+            </span>
+          )}
         </div>
 
         <p className="line-clamp-3 text-sm leading-relaxed text-neutral-300">{cleanOcr(result.snippet)}</p>

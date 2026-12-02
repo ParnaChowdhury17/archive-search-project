@@ -13,7 +13,7 @@ export async function searchArchive(query: string, year: Year): Promise<SearchRe
   const res = await fetch("/api/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ embedding, year }),
+    body: JSON.stringify({ query, embedding, year }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ?? "Search failed. Please try again.");

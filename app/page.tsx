@@ -5,13 +5,31 @@ import { AppHeader } from "@/components/app-header";
 import { ArticleModal } from "@/components/article-modal";
 import { ResultCard } from "@/components/result-card";
 import { SearchForm } from "@/components/search-form";
-import type { SearchResult, Year } from "@/lib/archive";
+import { dateValue, parseYear, type SearchResult, type Year } from "@/lib/archive";
 import { loadEmbedder } from "@/lib/embed";
 import { searchArchive } from "@/lib/search";
 
 const EXAMPLES = ["Quit India movement", "Bengal famine", "INA trials", "End of the Second World War"];
 
+const PAGE_SIZE = 15;
+
 type Status = "idle" | "loading" | "done" | "error";
+type Sort = "relevance" | "oldest" | "newest";
+
+const SORTS: { value: Sort; label: string }[] = [
+  { value: "relevance", label: "Best match" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "newest", label: "Newest first" },
+];
+
+// Keep the search in the address bar so it can be bookmarked and shared.
+function updateUrl(query: string, year: Year) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (query && year !== "all") params.set("year", String(year));
+  const search = params.toString();
+  window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
+}
 
 export default function Home() {
   const [query, setQuery] = useState("");
@@ -22,14 +40,28 @@ export default function Home() {
   const [searched, setSearched] = useState<{ query: string; year: Year }>({ query: "", year: "all" });
   const [selected, setSelected] = useState<SearchResult | null>(null);
   const [modelReady, setModelReady] = useState(false);
+  const [sort, setSort] = useState<Sort>("relevance");
+  const [visible, setVisible] = useState(PAGE_SIZE);
   // Bumped on every search or clear, so a slower, older response is ignored.
   const requestId = useRef(0);
 
-  // Download the model as soon as the page opens, so the first search is quick.
+  // Download the model as soon as the page opens, so the first search is quick,
+  // and run the search in the link if the page was opened from one.
   useEffect(() => {
     loadEmbedder()
       .then(() => setModelReady(true))
       .catch((err) => console.error("Embedding model failed to load:", err));
+
+    const params = new URLSearchParams(window.location.search);
+    const linkedQuery = params.get("q")?.trim();
+    if (linkedQuery) {
+      const linkedYear = parseYear(params.get("year"));
+      // The address bar is only readable after hydration, so this runs once here.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQuery(linkedQuery);
+      setYear(linkedYear);
+      runSearch(linkedQuery, linkedYear);
+    }
   }, []);
 
   async function runSearch(rawQuery: string, searchYear: Year) {
@@ -40,6 +72,8 @@ export default function Home() {
     setStatus("loading");
     setError("");
     setSearched({ query: q, year: searchYear });
+    setVisible(PAGE_SIZE);
+    updateUrl(q, searchYear);
 
     try {
       const found = await searchArchive(q, searchYear);
@@ -65,7 +99,13 @@ export default function Home() {
     setResults([]);
     setError("");
     setStatus("idle");
+    updateUrl("", "all");
   }
+
+  const sorted =
+    sort === "relevance"
+      ? results
+      : [...results].sort((a, b) => (sort === "oldest" ? 1 : -1) * (dateValue(a) - dateValue(b)));
 
   const yearSuffix = searched.year === "all" ? "" : ` in ${searched.year}`;
 
@@ -167,18 +207,43 @@ export default function Home() {
 
           {status === "done" && results.length > 0 && (
             <>
-              <div className="mb-4 flex items-baseline justify-between gap-4 px-1 text-sm text-neutral-400">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-1 text-sm text-neutral-400">
                 <p>
                   <span className="font-semibold text-purple-400 tabular-nums">{results.length}</span>{" "}
-                  matches for &ldquo;{searched.query}&rdquo;{yearSuffix}
+                  {results.length === 1 ? "page" : "pages"} match &ldquo;{searched.query}&rdquo;{yearSuffix}
                 </p>
-                <p className="hidden text-xs text-neutral-500 sm:block">Best matches first</p>
+                <div role="group" aria-label="Sort results" className="flex gap-1">
+                  {SORTS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={sort === option.value}
+                      onClick={() => setSort(option.value)}
+                      className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
+                        sort === option.value ? "bg-white/10 text-white" : "text-neutral-500 hover:text-neutral-200"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <ul className="space-y-4">
-                {results.map((result) => (
+                {sorted.slice(0, visible).map((result) => (
                   <ResultCard key={result.id} result={result} onOpen={() => setSelected(result)} />
                 ))}
               </ul>
+              {visible < sorted.length && (
+                <div className="mt-6 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisible((v) => v + PAGE_SIZE)}
+                    className="rounded-full border border-white/10 bg-white/[0.03] px-5 py-2 text-sm text-neutral-300 transition-colors hover:border-purple-400/40 hover:text-purple-200"
+                  >
+                    Show more ({sorted.length - visible} left)
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>
@@ -189,7 +254,7 @@ export default function Home() {
         <p className="mt-1.5 text-[10px] text-neutral-600">Text is machine-transcribed and may contain errors.</p>
       </footer>
 
-      <ArticleModal result={selected} onClose={() => setSelected(null)} />
+      <ArticleModal result={selected} query={searched.query} onClose={() => setSelected(null)} />
     </div>
   );
 }

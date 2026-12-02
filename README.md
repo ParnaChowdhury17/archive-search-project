@@ -8,19 +8,21 @@ https://archive-search-project.vercel.app.
 1. The browser turns the query into a 384-number vector with
    `Xenova/all-MiniLM-L6-v2` ([lib/embed.ts](lib/embed.ts)); the model downloads
    once (~23 MB) and is cached.
-2. The page posts the vector to [`/api/search`](app/api/search/route.ts), which
-   calls the Supabase function `match_newspaper_chunks` and returns passages
-   with similarity ≥ 0.25.
+2. The page posts the query and vector to [`/api/search`](app/api/search/route.ts),
+   which calls the Supabase function `search_archive`. It blends meaning
+   (vector) and exact-word (full-text) matches and returns the best passage
+   from each page.
+3. The API uses the Supabase **publishable** key. Row-level security keeps the
+   tables closed; that key can only call `search_archive`.
 
 Page scans are served by the British Library Endangered Archives Programme (EAP262).
 
 ## Run locally
 
-Create `.env.local`:
+Create `.env.local` with:
 
 ```
 NEXT_PUBLIC_SUPABASE_URL=...
-SUPABASE_SERVICE_ROLE_KEY=...
 ```
 
 Then:
@@ -30,10 +32,8 @@ npm install
 npm run dev
 ```
 
-`npm run dev` uses webpack on purpose: Turbopack in Next 16.2 starts dozens of
-PostCSS processes and can exhaust memory.
-
 ## Deploy
 
-Vercel builds every push to the `gh-pages` branch. Set the two variables above
-in the Vercel project settings.
+Vercel builds every push to the `gh-pages` branch and needs
+`NEXT_PUBLIC_SUPABASE_URL` in its project settings. The service role key is not
+used by the site.

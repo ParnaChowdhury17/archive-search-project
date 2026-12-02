@@ -1,14 +1,32 @@
-import { useEffect, useRef } from "react";
-import { cleanOcr, pageLabel, scanPreviewUrl, type SearchResult } from "@/lib/archive";
+import { useEffect, useRef, type ReactNode } from "react";
+import { cleanOcr, displayTitle, pageLabel, scanPreviewUrl, searchTerms, type SearchResult } from "@/lib/archive";
 import { CloseIcon, ExternalIcon } from "./icons";
 
 type ArticleModalProps = {
   result: SearchResult | null;
+  query: string;
   onClose: () => void;
 };
 
+// Wrap the search words in <mark> so the reader can find the matching passage.
+function highlight(text: string, query: string): ReactNode {
+  const terms = searchTerms(query);
+  if (terms.length === 0) return text;
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(\\b(?:${escaped.join("|")})\\w*)`, "giu");
+  return text.split(pattern).map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="rounded-sm bg-purple-500/25 px-0.5 text-purple-100">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 // A native <dialog>: Escape, focus trapping and the backdrop come built in.
-export function ArticleModal({ result, onClose }: ArticleModalProps) {
+export function ArticleModal({ result, query, onClose }: ArticleModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -31,7 +49,7 @@ export function ArticleModal({ result, onClose }: ArticleModalProps) {
           <header className="flex items-start justify-between gap-4 border-b border-white/10 p-6">
             <div className="space-y-1.5">
               <h2 id="article-title" className="text-xl font-bold tracking-tight text-white md:text-2xl">
-                {cleanOcr(result.headline) || "Untitled clipping"}
+                {displayTitle(result)}
               </h2>
               <p className="flex flex-wrap items-center gap-x-2 text-xs text-neutral-400">
                 {result.date && <span className="font-semibold text-neutral-300">{result.date}</span>}
@@ -53,7 +71,7 @@ export function ArticleModal({ result, onClose }: ArticleModalProps) {
             <section className="space-y-2">
               <h3 className="text-xs font-semibold tracking-widest text-neutral-500 uppercase">Transcribed text</h3>
               <p className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-sm leading-relaxed whitespace-pre-line text-neutral-200">
-                {cleanOcr(result.snippet)}
+                {highlight(cleanOcr(result.snippet), query)}
               </p>
               <p className="text-xs text-neutral-500">Machine-transcribed from the scan; spelling errors are likely.</p>
             </section>
