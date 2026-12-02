@@ -9,7 +9,7 @@ import { dateValue, parseYear, type SearchResult, type Year } from "@/lib/archiv
 import { loadEmbedder } from "@/lib/embed";
 import { searchArchive } from "@/lib/search";
 
-const EXAMPLES = ["Quit India movement", "Bengal famine", "INA trials", "End of the Second World War"];
+const EXAMPLES = ["Quit India movement", "Bengal famine", "Netaji Subhas Chandra Bose", "Red Fort trial of INA officers"];
 
 const PAGE_SIZE = 15;
 

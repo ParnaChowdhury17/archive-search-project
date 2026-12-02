@@ -26,7 +26,7 @@ export type SearchResult = {
 // The OCR step sometimes wrapped the transcript in assistant chatter
 // ("...Here it is:", "Let me know if I can help...") and markdown marks.
 // A lead-in is cut only up to its first colon, and only if it names the OCR step.
-const LEAD_IN = /^[^:]{0,250}?\b(?:here it is|here is|extracted|as written|transcri\w*|ocr)\b[^:]{0,80}:\s*/i;
+const LEAD_IN = /^[^:]{0,250}?\b(?:here it is|here is|extracted|as written|as follows|transcri\w*|ocr)\b[^:]{0,80}:\s*/i;
 const SIGN_OFF = /\s*(?:please )?let me know if (?:i can|you need)[\s\S]*$/i;
 
 export function cleanOcr(text: string | null): string {
@@ -40,15 +40,38 @@ export function cleanOcr(text: string | null): string {
     .trim();
 }
 
-// The headline, or failing that the opening words of the passage.
+// Masthead, dateline and edition lines are not article headlines.
+const NOT_A_HEADLINE =
+  /AMRITA|PATRIKA|PUBLISHED|BI-WEEKLY|EDITION|VOL\.|SUBSCRIPTION|ANNAS|CHRONICLE|\b(?:MON|TUES|WEDNES|THURS|FRI|SATUR|SUN)DAY\b|\b19\d\d\b/i;
+const MASTHEAD = /AMRITA\s*BAZAA?R\s*PATRIKA|BI-WEEKLY|PUBLISHED SIMULTANEOUSLY FROM \w+ AND \w+|TOWN EDITION/gi;
+// Two or more fully capitalised words (no lowercase letter right after): how
+// headlines appear in the OCR text.
+const CAPS_RUN = /[A-Z][A-Z0-9'’"&!?(),-]*(?![a-z])(?:\s+[A-Z0-9][A-Z0-9'’"&!?(),-]*(?![a-z])){1,}/g;
+
+function shorten(text: string, max = 100) {
+  return text.length <= max ? text : text.slice(0, max).replace(/\s+\S*$/, "") + "…";
+}
+
+// The headline; failing that, the first headline-like line of the passage;
+// failing that, its opening words.
 export function displayTitle(result: SearchResult): string {
   const headline = cleanOcr(result.headline);
-  if (headline) return headline;
-  const text = cleanOcr(result.snippet);
-  if (!text) return "Untitled clipping";
-  const sentence = text.split(/(?<=[.!?])\s/)[0];
-  if (sentence.length <= 90) return sentence;
-  return text.slice(0, 90).replace(/\s+\S*$/, "") + "…";
+  if (headline && !NOT_A_HEADLINE.test(headline)) return shorten(headline);
+
+  const text = cleanOcr(result.snippet).replace(MASTHEAD, " ").replace(/\s+/g, " ").trim();
+  for (const segment of text.split(/(?<=[.!?:;])\s+/)) {
+    for (const [run] of segment.matchAll(CAPS_RUN)) {
+      // Drop a trailing stray capital: OCR splits words like "W hile".
+      const candidate = run.replace(/\s+[B-HJ-Z]$/, "").replace(/[\s.,:;-]+$/, "");
+      if (candidate.length >= 12 && !NOT_A_HEADLINE.test(candidate)) return shorten(candidate);
+    }
+  }
+
+  if (headline) return shorten(headline);
+  const opening = text.replace(/^[\s.,:;-]+/, "");
+  if (!opening) return "Untitled clipping";
+  const sentence = opening.split(/(?<=[.!?])\s/)[0];
+  return shorten(sentence.length >= 20 ? sentence : opening, 90);
 }
 
 // "page-003.jpg" -> "3"
