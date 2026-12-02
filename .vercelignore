@@ -2,5 +2,4 @@ node_modules
 .next
 .env*
 *.tsbuildinfo
-embed_server.py
 .DS_Store

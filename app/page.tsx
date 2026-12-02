@@ -2,208 +2,194 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AppHeader } from "@/components/app-header";
-import { SearchBar } from "@/components/search-bar";
-import { ArticleCard, SearchResult } from "@/components/article-card";
 import { ArticleModal } from "@/components/article-modal";
-import { embedQuery, loadEmbedder } from "@/lib/embed";
+import { ResultCard } from "@/components/result-card";
+import { SearchForm } from "@/components/search-form";
+import type { SearchResult, Year } from "@/lib/archive";
+import { loadEmbedder } from "@/lib/embed";
+import { searchArchive } from "@/lib/search";
+
+const EXAMPLES = ["Quit India movement", "Bengal famine", "INA trials", "End of the Second World War"];
+
+type Status = "idle" | "loading" | "done" | "error";
 
 export default function Home() {
   const [query, setQuery] = useState("");
-  const [selectedYear, setSelectedYear] = useState("all");
+  const [year, setYear] = useState<Year>("all");
+  const [status, setStatus] = useState<Status>("idle");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [hasSearched, setHasSearched] = useState(false);
-  const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null);
+  const [searched, setSearched] = useState<{ query: string; year: Year }>({ query: "", year: "all" });
+  const [selected, setSelected] = useState<SearchResult | null>(null);
   const [modelReady, setModelReady] = useState(false);
-  // The query and year of the last search, so the result messages do not
-  // change while the user edits the input or the year filter.
-  const [searched, setSearched] = useState({ query: "", year: "all" });
-  // Increases on every search or clear; a response from an older search is ignored.
+  // Bumped on every search or clear, so a slower, older response is ignored.
   const requestId = useRef(0);
 
-  // Start downloading the embedding model as soon as the page opens,
-  // so the first search does not have to wait for it.
+  // Download the model as soon as the page opens, so the first search is quick.
   useEffect(() => {
     loadEmbedder()
       .then(() => setModelReady(true))
       .catch((err) => console.error("Embedding model failed to load:", err));
   }, []);
 
-  // Trigger search API call
-  async function handleSearch() {
-    const q = query.trim();
-    if (!q || loading) return;
+  async function runSearch(rawQuery: string, searchYear: Year) {
+    const q = rawQuery.trim();
+    if (!q) return;
 
     const id = ++requestId.current;
-    setLoading(true);
+    setStatus("loading");
     setError("");
-    setResults([]);
-    setHasSearched(true);
-    setSearched({ query: q, year: selectedYear });
+    setSearched({ query: q, year: searchYear });
 
     try {
-      let embedding: number[];
-      try {
-        embedding = await embedQuery(q);
-      } catch (err) {
-        console.error("Embedding model error:", err);
-        if (id === requestId.current) {
-          setError("The search model could not be loaded. Check your connection and try again.");
-        }
-        return;
-      }
-      setModelReady(true);
-
-      const res = await fetch("/api/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ embedding, year: selectedYear }),
-      });
-      const data = await res.json().catch(() => ({}));
+      const found = await searchArchive(q, searchYear);
       if (id !== requestId.current) return;
-
-      if (!res.ok) {
-        setError(data.error || "Failed to retrieve search results.");
-        return;
-      }
-
-      setResults(data.results || []);
+      setResults(found);
+      setStatus("done");
+      setModelReady(true);
     } catch (err) {
-      console.error("Search API error:", err);
-      if (id === requestId.current) {
-        setError("An unexpected error occurred. Please verify your connection.");
-      }
-    } finally {
-      if (id === requestId.current) setLoading(false);
+      if (id !== requestId.current) return;
+      setError(err instanceof Error ? err.message : "Search failed. Please try again.");
+      setStatus("error");
     }
   }
 
-  // Clear query and search results
-  function handleClear() {
-    requestId.current++;
-    setLoading(false);
-    setQuery("");
-    setResults([]);
-    setHasSearched(false);
-    setError("");
+  function changeYear(next: Year) {
+    setYear(next);
+    if (status !== "idle") runSearch(searched.query, next); // re-run the current search
   }
 
-  return (
-    <div className="min-h-screen flex flex-col bg-grid relative text-neutral-100 font-sans selection:bg-purple-500/30 selection:text-purple-200">
-      {/* Visual background glow elements */}
-      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-purple-900/10 blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-teal-900/10 blur-[120px] pointer-events-none" />
+  function clear() {
+    requestId.current++;
+    setQuery("");
+    setResults([]);
+    setError("");
+    setStatus("idle");
+  }
 
-      {/* Sticky Header */}
+  const yearSuffix = searched.year === "all" ? "" : ` in ${searched.year}`;
+
+  return (
+    <div className="bg-grid relative flex min-h-screen flex-col overflow-hidden text-neutral-100 selection:bg-purple-500/30 selection:text-purple-200">
+      {/* Background glow */}
+      <div className="pointer-events-none absolute top-[-10%] left-[-10%] h-[50%] w-[50%] rounded-full bg-purple-900/10 blur-[120px]" />
+      <div className="pointer-events-none absolute right-[-10%] bottom-[-10%] h-[50%] w-[50%] rounded-full bg-teal-900/10 blur-[120px]" />
+
       <AppHeader />
 
-      {/* Main Container */}
-      <main className="w-full max-w-6xl mx-auto px-6 py-12 md:py-20 flex flex-col items-center">
-        
-        {/* Hero Section */}
-        <section className="text-center max-w-3xl mb-12 flex flex-col items-center">
-          <h1 className="text-4xl md:text-6xl font-extrabold tracking-tight mb-4 leading-tight">
+      <main className="relative mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 py-12 md:py-20">
+        <header className="mb-12 text-center">
+          <h1 className="mb-4 text-4xl leading-tight font-extrabold tracking-tight md:text-6xl">
             Explore History <br className="sm:hidden" />
             <span className="gradient-text font-black">Semantically</span>
           </h1>
-          <p className="text-neutral-400 text-sm md:text-base leading-relaxed max-w-xl">
-            Search through the Amrita Bazar Patrika archives by year and by context.
+          <p className="mx-auto max-w-xl text-sm leading-relaxed text-neutral-400 md:text-base">
+            Search the Amrita Bazar Patrika archives (1939–1946) by meaning, not just keywords.
           </p>
-        </section>
+        </header>
 
-        {/* Search Bar / Input Controls */}
-        <section className="w-full max-w-3xl mb-10">
-          <SearchBar
-            query={query}
-            setQuery={setQuery}
-            selectedYear={selectedYear}
-            setSelectedYear={setSelectedYear}
-            onSearch={handleSearch}
-            onClear={handleClear}
-            loading={loading}
-          />
-        </section>
+        <SearchForm
+          query={query}
+          onQueryChange={setQuery}
+          year={year}
+          onYearChange={changeYear}
+          onSubmit={() => runSearch(query, year)}
+          onClear={clear}
+          loading={status === "loading"}
+        />
 
-        {/* Results Info and Listing */}
-        <section className="w-full max-w-3xl">
-          
-          {/* Loading State */}
-          {loading && (
-            <div className="flex flex-col items-center justify-center py-20 animate-pulse" role="status" aria-live="polite">
-              <div className="w-12 h-12 rounded-full border-2 border-t-purple-500 border-white/10 animate-spin mb-4" />
-              <span className="text-sm text-neutral-400">
-                {modelReady ? "Scanning historical clippings..." : "Loading the search model (first search only)..."}
-              </span>
+        <section aria-live="polite" className="mt-10">
+          {status === "idle" && (
+            <div className="text-center">
+              <p className="text-xs font-semibold tracking-widest text-neutral-500 uppercase">Try a search</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {EXAMPLES.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => {
+                      setQuery(example);
+                      runSearch(example, year);
+                    }}
+                    className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-sm text-neutral-300 backdrop-blur transition-colors hover:border-purple-400/40 hover:text-purple-200"
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+              {!modelReady && (
+                <p className="mt-8 text-xs text-neutral-500">Preparing the search model (about 23 MB, first visit only)…</p>
+              )}
             </div>
           )}
 
-          {/* Error State */}
-          {error && !loading && (
-            <div className="glass-card p-6 border-red-500/20 bg-red-500/5 text-center flex flex-col items-center justify-center" role="alert">
-              <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mb-3 text-red-400">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
-              </div>
-              <h3 className="font-semibold text-white mb-1">Search Interrupted</h3>
-              <p className="text-neutral-400 text-sm max-w-md">{error}</p>
+          {status === "loading" && (
+            <div>
+              <p className="mb-4 px-1 text-sm text-neutral-400">
+                {modelReady ? "Scanning historical clippings…" : "Loading the search model (first visit only)…"}
+              </p>
+              <ul className="space-y-4" aria-hidden="true">
+                {[0, 1, 2].map((i) => (
+                  <li key={i} className="glass-card animate-pulse p-6">
+                    <div className="h-5 w-3/4 rounded bg-white/10" />
+                    <div className="mt-3 h-3 w-40 rounded bg-white/5" />
+                    <div className="mt-4 h-3 w-full rounded bg-white/5" />
+                    <div className="mt-2 h-3 w-5/6 rounded bg-white/5" />
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
-          {/* Empty State */}
-          {hasSearched && !loading && !error && results.length === 0 && (
-            <div className="glass-card p-10 text-center flex flex-col items-center justify-center">
-              <div className="w-14 h-14 rounded-full bg-neutral-900/50 flex items-center justify-center mb-4 text-neutral-500 border border-white/5">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              </div>
-              <h3 className="font-semibold text-neutral-200 mb-1">No Matches Found</h3>
-              <p className="text-neutral-400 text-sm max-w-md">
-                We couldn&apos;t find any clippings matching &ldquo;{searched.query}&rdquo;
-                {searched.year !== "all" ? ` in ${searched.year}` : ""}. Try adjusting the phrasing of your concept.
+          {status === "error" && (
+            <div role="alert" className="glass-card border-red-500/20 bg-red-500/5 p-6 text-center">
+              <h2 className="font-semibold text-white">Search interrupted</h2>
+              <p className="mx-auto mt-1 max-w-md text-sm text-neutral-400">{error}</p>
+              <button
+                type="button"
+                onClick={() => runSearch(searched.query, searched.year)}
+                className="mt-4 rounded-lg border border-white/10 bg-neutral-900 px-4 py-2 text-xs font-semibold text-neutral-300 transition-colors hover:bg-neutral-800"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
+          {status === "done" && results.length === 0 && (
+            <div className="glass-card p-10 text-center">
+              <h2 className="font-semibold text-neutral-200">No matches found</h2>
+              <p className="mx-auto mt-1 max-w-md text-sm text-neutral-400">
+                Nothing matched &ldquo;{searched.query}&rdquo;{yearSuffix}. Try describing it differently
+                {searched.year !== "all" && " or searching all years"}.
               </p>
             </div>
           )}
 
-          {/* Results State */}
-          {!loading && !error && results.length > 0 && (
-            <div className="space-y-6">
-              <div className="flex justify-between items-center px-1 text-sm text-neutral-400">
+          {status === "done" && results.length > 0 && (
+            <>
+              <div className="mb-4 flex items-baseline justify-between gap-4 px-1 text-sm text-neutral-400">
                 <p>
-                  Showing the top <span className="text-purple-400 font-semibold">{results.length}</span> matches
-                  {searched.year !== "all" ? ` for the year ${searched.year}` : ""}
+                  <span className="font-semibold text-purple-400 tabular-nums">{results.length}</span>{" "}
+                  matches for &ldquo;{searched.query}&rdquo;{yearSuffix}
                 </p>
-                <span className="text-xs text-neutral-500">Sorted by semantic confidence</span>
+                <p className="hidden text-xs text-neutral-500 sm:block">Best matches first</p>
               </div>
-
-              <div className="grid grid-cols-1 gap-4">
-                {results.map((item) => (
-                  <ArticleCard
-                    key={item.id}
-                    item={item}
-                    onClick={() => setSelectedResult(item)}
-                  />
+              <ul className="space-y-4">
+                {results.map((result) => (
+                  <ResultCard key={result.id} result={result} onOpen={() => setSelected(result)} />
                 ))}
-              </div>
-            </div>
+              </ul>
+            </>
           )}
-
         </section>
       </main>
 
-      {/* Footer */}
-      <footer className="mt-auto border-t border-white/5 py-8 text-center text-xs text-neutral-500 bg-neutral-950/20 backdrop-blur-sm">
-        <p>&copy; {new Date().getFullYear()} Historical Archive Search Project. All rights reserved.</p>
-        <p className="mt-1.5 text-[10px] text-neutral-600">Amrita Bazar Patrika digital restoration archives.</p>
+      <footer className="relative border-t border-white/5 bg-neutral-950/20 px-6 py-8 text-center text-xs text-neutral-500 backdrop-blur-sm">
+        <p>Page scans: British Library, Endangered Archives Programme (EAP262).</p>
+        <p className="mt-1.5 text-[10px] text-neutral-600">Text is machine-transcribed and may contain errors.</p>
       </footer>
 
-      {/* Expanded OCR Result Modal */}
-      <ArticleModal
-        item={selectedResult}
-        onClose={() => setSelectedResult(null)}
-      />
+      <ArticleModal result={selected} onClose={() => setSelected(null)} />
     </div>
   );
 }
