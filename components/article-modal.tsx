@@ -1,4 +1,15 @@
+import { useEffect } from "react";
 import { SearchResult } from "./article-card";
+
+const PREVIEW_WIDTH = 1200;
+
+// The scans are IIIF image URLs (.../full/<width>,/0/default.jpg). Ask the
+// image server for a smaller preview; the link still opens the full scan.
+function previewUrl(url: string) {
+  return url.replace(/\/full\/(\d+),\//, (match, width) =>
+    Number(width) > PREVIEW_WIDTH ? `/full/${PREVIEW_WIDTH},/` : match
+  );
+}
 
 type ArticleModalProps = {
   item: SearchResult | null;
@@ -6,6 +17,21 @@ type ArticleModalProps = {
 };
 
 export function ArticleModal({ item, onClose }: ArticleModalProps) {
+  // Close on Escape and stop the page behind the modal from scrolling.
+  useEffect(() => {
+    if (!item) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [item, onClose]);
+
   if (!item) return null;
 
   return (
@@ -31,11 +57,13 @@ export function ArticleModal({ item, onClose }: ArticleModalProps) {
             </h3>
             <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-400">
               {item.date && (
-                <span className="font-semibold text-neutral-300">
-                  {item.date}
-                </span>
+                <>
+                  <span className="font-semibold text-neutral-300">
+                    {item.date}
+                  </span>
+                  <span>&bull;</span>
+                </>
               )}
-              <span>&bull;</span>
               <span>Issue {item.issue || "N/A"}</span>
               <span>&bull;</span>
               <span>Page {item.page || "N/A"}</span>
@@ -93,14 +121,22 @@ export function ArticleModal({ item, onClose }: ArticleModalProps) {
               <div className="relative rounded-xl overflow-hidden border border-white/10 bg-neutral-900 flex justify-center items-center py-8">
                 {/* Prefer image_url, fallback to local path */}
                 {item.image_url ? (
-                  <picture>
-                    <img
-                      src={item.image_url}
-                      alt={item.headline || "Clipping image"}
-                      className="max-h-64 object-contain rounded"
-                      loading="lazy"
-                    />
-                  </picture>
+                  <a
+                    href={item.image_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open the full-resolution scan"
+                  >
+                    <picture>
+                      {/* Downscaled preview; the link opens the full scan */}
+                      <img
+                        src={previewUrl(item.image_url)}
+                        alt={item.headline || "Newspaper page scan"}
+                        className="max-h-[32rem] object-contain rounded"
+                        loading="lazy"
+                      />
+                    </picture>
+                  </a>
                 ) : (
                   <div className="text-center p-4">
                     <svg

@@ -4,108 +4,71 @@ import { createClient } from "@supabase/supabase-js";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+// The browser embeds the query (see lib/embed.ts) and posts the vector here.
+// This route runs the vector search in Supabase with the server-only key.
 
-const HF_TOKEN = process.env.HF_TOKEN;
+const EMBEDDING_DIM = 384;
+const MATCH_COUNT = 150; // candidates fetched before the similarity cut-off
+const MIN_SIMILARITY = 0.25;
 
-function normalizeVector(vector: number[]) {
-  const norm = Math.sqrt(vector.reduce((sum, x) => sum + x * x, 0));
-  return vector.map((x) => x / norm);
+type MatchRow = {
+  id: string;
+  page_id: string;
+  year: number;
+  issue: string;
+  page: string;
+  date: string | null;
+  headline: string | null;
+  chunk_text: string;
+  image_path: string | null;
+  image_url: string | null;
+  similarity: number;
+};
+
+function getSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    throw new Error("Server is missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+  }
+  return createClient(url, key, { auth: { persistSession: false } });
 }
 
-function meanPool(tokenEmbeddings: number[][]) {
-  const dim = tokenEmbeddings[0].length;
-  const pooled = new Array(dim).fill(0);
-
-  for (const token of tokenEmbeddings) {
-    for (let i = 0; i < dim; i++) {
-      pooled[i] += token[i];
-    }
-  }
-
-  return pooled.map((x) => x / tokenEmbeddings.length);
-}
-
-async function getEmbedding(query: string): Promise<number[]> {
-  if (!HF_TOKEN) {
-    throw new Error("HF_TOKEN is missing");
-  }
-
-  const res = await fetch(
-    "https://router.huggingface.co/hf-inference/models/sentence-transformers/all-MiniLM-L6-v2/pipeline/feature-extraction",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${HF_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        inputs: query,
-        options: {
-          wait_for_model: true,
-        },
-      }),
-    }
+function isValidEmbedding(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length === EMBEDDING_DIM &&
+    value.every((x) => typeof x === "number" && Number.isFinite(x))
   );
-
-  if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`Hugging Face embedding error: ${errorText}`);
-  }
-
-  const data = await res.json();
-
-  let embedding: number[];
-
-  if (Array.isArray(data[0]) && typeof data[0][0] === "number") {
-    embedding = meanPool(data as number[][]);
-  } else if (Array.isArray(data) && typeof data[0] === "number") {
-    embedding = data as number[];
-  } else {
-    throw new Error("Unexpected embedding response format");
-  }
-
-  return normalizeVector(embedding);
 }
 
-export async function GET(req: Request) {
+export async function POST(req: Request) {
   try {
-    const { searchParams } = new URL(req.url);
-
-    const q = searchParams.get("q");
-    const yearParam = searchParams.get("year");
-
-    const selectedYear =
-      yearParam && yearParam !== "all" ? Number(yearParam) : null;
-
-    if (!q || !q.trim()) {
-      return NextResponse.json({ results: [] });
-    }
-
-    if (selectedYear !== null && Number.isNaN(selectedYear)) {
+    const body = await req.json().catch(() => null);
+    if (!body || !isValidEmbedding(body.embedding)) {
       return NextResponse.json(
-        { error: "Invalid year parameter" },
+        { error: `Expected { embedding: number[${EMBEDDING_DIM}], year? }` },
         { status: 400 }
       );
     }
 
-    const embedding = await getEmbedding(q);
-
-    const { data, error } = await supabase.rpc("match_newspaper_chunks", {
-      query_embedding: embedding,
-      match_count: 150, // Request more candidate matches to scan down to 25% accuracy
-      filter_year: selectedYear,
-    });
-
-    if (error) {
-      throw new Error(error.message);
+    const yearParam = body.year;
+    const selectedYear =
+      yearParam && yearParam !== "all" ? Number(yearParam) : null;
+    if (selectedYear !== null && !Number.isInteger(selectedYear)) {
+      return NextResponse.json({ error: "Invalid year parameter" }, { status: 400 });
     }
 
-    const results = (data || [])
-      .map((item: any) => ({
+    const { data, error } = await getSupabase().rpc("match_newspaper_chunks", {
+      query_embedding: body.embedding,
+      match_count: MATCH_COUNT,
+      filter_year: selectedYear,
+    });
+    if (error) throw new Error(error.message);
+
+    const results = ((data ?? []) as MatchRow[])
+      .filter((item) => item.similarity >= MIN_SIMILARITY)
+      .map((item) => ({
         id: item.id,
         page_id: item.page_id,
         year: item.year,
@@ -117,20 +80,19 @@ export async function GET(req: Request) {
         image_path: item.image_path,
         image_url: item.image_url,
         similarity: item.similarity,
-      }))
-      .filter((item: any) => item.similarity >= 0.25); // Filter for matches with >= 25% accuracy
+      }));
 
-    return NextResponse.json({
-      query: q,
-      year: selectedYear,
-      results,
-    });
-  } catch (err: any) {
+    return NextResponse.json({ year: selectedYear, results });
+  } catch (err) {
     console.error("Search API error:", err);
-
-    return NextResponse.json(
-      { error: err.message || "Search failed" },
-      { status: 500 }
-    );
+    const message = err instanceof Error ? err.message : "Search failed";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
+}
+
+export async function GET() {
+  return NextResponse.json(
+    { error: "Use POST with { embedding, year } — the page embeds the query in the browser." },
+    { status: 405 }
+  );
 }

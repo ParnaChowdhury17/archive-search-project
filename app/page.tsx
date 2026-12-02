@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeader } from "@/components/app-header";
 import { SearchBar } from "@/components/search-bar";
 import { ArticleCard, SearchResult } from "@/components/article-card";
 import { ArticleModal } from "@/components/article-modal";
+import { embedQuery, loadEmbedder } from "@/lib/embed";
 
 export default function Home() {
   const [query, setQuery] = useState("");
@@ -14,24 +15,53 @@ export default function Home() {
   const [error, setError] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null);
+  const [modelReady, setModelReady] = useState(false);
+  // The query and year of the last search, so the result messages do not
+  // change while the user edits the input or the year filter.
+  const [searched, setSearched] = useState({ query: "", year: "all" });
+  // Increases on every search or clear; a response from an older search is ignored.
+  const requestId = useRef(0);
+
+  // Start downloading the embedding model as soon as the page opens,
+  // so the first search does not have to wait for it.
+  useEffect(() => {
+    loadEmbedder()
+      .then(() => setModelReady(true))
+      .catch((err) => console.error("Embedding model failed to load:", err));
+  }, []);
 
   // Trigger search API call
   async function handleSearch() {
-    if (!query.trim()) return;
+    const q = query.trim();
+    if (!q || loading) return;
 
+    const id = ++requestId.current;
     setLoading(true);
     setError("");
     setResults([]);
     setHasSearched(true);
+    setSearched({ query: q, year: selectedYear });
 
     try {
-      const params = new URLSearchParams({
-        q: query,
-        year: selectedYear,
-      });
+      let embedding: number[];
+      try {
+        embedding = await embedQuery(q);
+      } catch (err) {
+        console.error("Embedding model error:", err);
+        if (id === requestId.current) {
+          setError("The search model could not be loaded. Check your connection and try again.");
+        }
+        return;
+      }
+      setModelReady(true);
 
-      const res = await fetch(`/api/search?${params.toString()}`);
-      const data = await res.json();
+      const res = await fetch("/api/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ embedding, year: selectedYear }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (id !== requestId.current) return;
 
       if (!res.ok) {
         setError(data.error || "Failed to retrieve search results.");
@@ -41,14 +71,18 @@ export default function Home() {
       setResults(data.results || []);
     } catch (err) {
       console.error("Search API error:", err);
-      setError("An unexpected error occurred. Please verify your connection.");
+      if (id === requestId.current) {
+        setError("An unexpected error occurred. Please verify your connection.");
+      }
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }
 
   // Clear query and search results
   function handleClear() {
+    requestId.current++;
+    setLoading(false);
     setQuery("");
     setResults([]);
     setHasSearched(false);
@@ -56,7 +90,7 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-grid relative text-neutral-100 font-sans selection:bg-purple-500/30 selection:text-purple-200">
+    <div className="min-h-screen flex flex-col bg-grid relative text-neutral-100 font-sans selection:bg-purple-500/30 selection:text-purple-200">
       {/* Visual background glow elements */}
       <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-purple-900/10 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-teal-900/10 blur-[120px] pointer-events-none" />
@@ -65,7 +99,7 @@ export default function Home() {
       <AppHeader />
 
       {/* Main Container */}
-      <main className="max-w-6xl mx-auto px-6 py-12 md:py-20 flex flex-col items-center">
+      <main className="w-full max-w-6xl mx-auto px-6 py-12 md:py-20 flex flex-col items-center">
         
         {/* Hero Section */}
         <section className="text-center max-w-3xl mb-12 flex flex-col items-center">
@@ -74,7 +108,7 @@ export default function Home() {
             <span className="gradient-text font-black">Semantically</span>
           </h1>
           <p className="text-neutral-400 text-sm md:text-base leading-relaxed max-w-xl">
-            Search through the Amrita Bazar Patrika archives by year by context.
+            Search through the Amrita Bazar Patrika archives by year and by context.
           </p>
         </section>
 
@@ -98,7 +132,9 @@ export default function Home() {
           {loading && (
             <div className="flex flex-col items-center justify-center py-20 animate-pulse" role="status" aria-live="polite">
               <div className="w-12 h-12 rounded-full border-2 border-t-purple-500 border-white/10 animate-spin mb-4" />
-              <span className="text-sm text-neutral-400">Scanning historical clippings...</span>
+              <span className="text-sm text-neutral-400">
+                {modelReady ? "Scanning historical clippings..." : "Loading the search model (first search only)..."}
+              </span>
             </div>
           )}
 
@@ -125,8 +161,8 @@ export default function Home() {
               </div>
               <h3 className="font-semibold text-neutral-200 mb-1">No Matches Found</h3>
               <p className="text-neutral-400 text-sm max-w-md">
-                We couldn&apos;t find any clippings matching &ldquo;{query}&rdquo;
-                {selectedYear !== "all" ? ` in ${selectedYear}` : ""}. Try adjusting the phrasing of your concept.
+                We couldn&apos;t find any clippings matching &ldquo;{searched.query}&rdquo;
+                {searched.year !== "all" ? ` in ${searched.year}` : ""}. Try adjusting the phrasing of your concept.
               </p>
             </div>
           )}
@@ -136,8 +172,8 @@ export default function Home() {
             <div className="space-y-6">
               <div className="flex justify-between items-center px-1 text-sm text-neutral-400">
                 <p>
-                  Showing the top <span className="text-purple-400 font-semibold">{results.length}</span> matches... 
-                  {selectedYear !== "all" ? ` for the year ${selectedYear}` : ""}
+                  Showing the top <span className="text-purple-400 font-semibold">{results.length}</span> matches
+                  {searched.year !== "all" ? ` for the year ${searched.year}` : ""}
                 </p>
                 <span className="text-xs text-neutral-500">Sorted by semantic confidence</span>
               </div>

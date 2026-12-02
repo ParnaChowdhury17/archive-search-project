@@ -1,4 +1,8 @@
-@import "tailwindcss";
+/* Only scan this app's source files for class names (never the data folders). */
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
+@source "../lib";
 
 :root {
   --background: #060608;

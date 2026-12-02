@@ -7,7 +7,7 @@ export type SearchResult = {
   date?: string | null;
   headline?: string | null;
   snippet?: string;
-  image_path?: string;
+  image_path?: string | null;
   image_url?: string | null;
   similarity?: number;
 };
@@ -25,7 +25,16 @@ export function ArticleCard({ item, onClick }: ArticleCardProps) {
   return (
     <article
       onClick={onClick}
-      className="glass-card p-5 md:p-6 cursor-pointer flex flex-col gap-4 text-left group"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`Open clipping: ${item.headline || "Amrita Bazar Patrika Clipping"}`}
+      className="glass-card focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/60 p-5 md:p-6 cursor-pointer flex flex-col gap-4 text-left group"
     >
       <div className="flex justify-between items-start gap-4">
         <div className="space-y-1">
