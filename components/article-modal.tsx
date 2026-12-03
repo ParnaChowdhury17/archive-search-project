@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { cleanOcr, displayTitle, pageLabel, scanPreviewUrl, searchTerms, type SearchResult } from "@/lib/archive";
+import { useEffect, useRef, useState } from "react";
+import { cleanOcr, displayTitle, pageLabel, scanPreviewUrl, sentences, type SearchResult } from "@/lib/archive";
+import { closestSentences } from "@/lib/closest-sentences";
+import { Highlight } from "./highlight";
 import { CloseIcon, ExternalIcon } from "./icons";
 
 type ArticleModalProps = {
@@ -8,26 +10,25 @@ type ArticleModalProps = {
   onClose: () => void;
 };
 
-// Wrap the search words in <mark> so the reader can find the matching passage.
-function highlight(text: string, query: string): ReactNode {
-  const terms = searchTerms(query);
-  if (terms.length === 0) return text;
-  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const pattern = new RegExp(`(\\b(?:${escaped.join("|")})\\w*)`, "giu");
-  return text.split(pattern).map((part, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="rounded-sm bg-purple-500/25 px-0.5 text-purple-100">
-        {part}
-      </mark>
-    ) : (
-      part
-    )
-  );
-}
-
 // A native <dialog>: Escape, focus trapping and the backdrop come built in.
 export function ArticleModal({ result, query, onClose }: ArticleModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const text = result ? cleanOcr(result.snippet) : "";
+  // Sentences closest in meaning to the search, keyed by the passage they belong to.
+  const [closest, setClosest] = useState<{ text: string; indexes: Set<number> } | null>(null);
+
+  useEffect(() => {
+    if (!text || !query) return;
+    let cancelled = false;
+    closestSentences(text, query)
+      .then((indexes) => !cancelled && setClosest({ text, indexes }))
+      .catch((err) => console.error("Could not rank sentences:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [text, query]);
+
+  const meaningMatches = closest?.text === text ? closest.indexes : null;
 
   useEffect(() => {
     const el = dialog.current;
@@ -71,9 +72,31 @@ export function ArticleModal({ result, query, onClose }: ArticleModalProps) {
             <section className="space-y-2">
               <h3 className="text-xs font-semibold tracking-widest text-neutral-500 uppercase">Transcribed text</h3>
               <p className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-sm leading-relaxed whitespace-pre-line text-neutral-200">
-                {highlight(cleanOcr(result.snippet), query)}
+                {sentences(text).map((sentence, i) =>
+                  meaningMatches?.has(i) ? (
+                    <span
+                      key={i}
+                      className="rounded bg-teal-400/10 text-teal-50 underline decoration-teal-400/60 decoration-2 underline-offset-4"
+                    >
+                      <Highlight text={sentence} query={query} />
+                    </span>
+                  ) : (
+                    <Highlight key={i} text={sentence} query={query} />
+                  )
+                )}
               </p>
-              <p className="text-xs text-neutral-500">Machine-transcribed from the scan; spelling errors are likely.</p>
+              <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-sm bg-purple-500/50" /> Your search words
+                </span>
+                {meaningMatches?.size !== 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-0.5 w-3 rounded bg-teal-400/70" />
+                    {meaningMatches ? "Closest in meaning" : "Finding the closest sentences…"}
+                  </span>
+                )}
+                <span>Machine-transcribed; spelling errors are likely.</span>
+              </p>
             </section>
 
             {result.image_url && (

@@ -26,16 +26,41 @@ export type SearchResult = {
 // The OCR step sometimes wrapped the transcript in assistant chatter
 // ("...Here it is:", "Let me know if I can help...") and markdown marks.
 // A lead-in is cut only up to its first colon, and only if it names the OCR step.
-const LEAD_IN = /^[^:]{0,250}?\b(?:here it is|here is|extracted|as written|as follows|transcri\w*|ocr)\b[^:]{0,80}:\s*/i;
-const SIGN_OFF = /\s*(?:please )?let me know if (?:i can|you need)[\s\S]*$/i;
+const LEAD_IN =
+  /^[^:]{0,250}?\b(?:here it is|here is|extracted|as written|as follows|following text|transcri\w*|ocr)\b[^:]{0,80}:\s*/i;
+const SIGN_OFF =
+  /\s*(?:(?:please )?let me know if (?:i can|you need)|the rest of the text is (?:too|not)\b|(?:please )?note that (?:the |this )?(?:extracted |transcribed |above )?text\b|[^.]*\b(?:due to the|because of the|given the) (?:image|scan) quality)[\s\S]*$/i;
+// "(rest of the text is too blurry to read)" mid-passage: drop just the note.
+const GAP_NOTE = /\s*(?:[([]|^)(?:the )?rest of the text\b[^)\]]{0,120}[)\]]/gi;
+
+// Passages that open by describing the image ("The image is too blurry...
+// However, I can attempt..."): drop those opening sentences.
+const STARTS_WITH_NARRATION = /^\s*(?:the image|this image|the newspaper page|the page|the text|i (?:can|will|cannot))\b/i;
+const NARRATION =
+  /\b(?:the image|this image|blurry|legible|extract\w*|i can|i will|i cannot|i can't|please (?:note|provide)|quality|attempt\w*|vintage newspaper|divided into|showcasing|challenging|appears in the image|visible text|following text)\b/i;
+const FIRST_SENTENCE = /^[^.!?:]*[.!?:](?:\s+|$)/;
+
+function stripNarration(text: string): string {
+  if (!STARTS_WITH_NARRATION.test(text)) return text;
+  let rest = text;
+  for (let i = 0; i < 8; i++) {
+    const sentence = rest.match(FIRST_SENTENCE)?.[0];
+    if (!sentence || !NARRATION.test(sentence)) break;
+    rest = rest.slice(sentence.length);
+  }
+  return rest;
+}
 
 export function cleanOcr(text: string | null): string {
   if (!text) return "";
-  return text
+  return stripNarration(text.trim())
     .replace(LEAD_IN, "")
     .replace(SIGN_OFF, "")
+    .replace(GAP_NOTE, "")
     .replace(/\*\*|__/g, "")
     .replace(/(^|\s)#{1,6}\s+/g, "$1")
+    .replace(/\b(?:Top|Bottom|Middle|Left|Right) Section\s*:?\s*|\bArticles and Headlines\s*/g, "")
+    .replace(/\b(\w+)(?:\s+\1\b){3,}/gi, "$1") // "WANTED WANTED WANTED WANTED" -> "WANTED"
     .replace(/[ \t]+/g, " ")
     .trim();
 }
@@ -98,4 +123,26 @@ const STOP_WORDS = new Set(["the", "and", "for", "with", "from", "that", "this",
 // Words of the query worth highlighting in a passage.
 export function searchTerms(query: string): string[] {
   return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((w) => !STOP_WORDS.has(w));
+}
+
+// Matches any search word, plus its endings ("famine" -> "famines").
+export function termPattern(terms: string[]): RegExp | null {
+  if (terms.length === 0) return null;
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`(\\b(?:${escaped.join("|")})\\w*)`, "giu");
+}
+
+// The passage from shortly before the first search word, so a card's preview
+// shows why it matched rather than the page's masthead.
+export function excerpt(text: string, query: string): string {
+  const pattern = termPattern(searchTerms(query));
+  const first = pattern ? text.search(pattern) : -1;
+  if (first < 120) return text;
+  const start = text.lastIndexOf(" ", first - 60);
+  return "…" + text.slice(start + 1);
+}
+
+// The passage split into sentences (separators kept, so joining restores it).
+export function sentences(text: string): string[] {
+  return text.match(/[^.!?]+(?:[.!?]+["'’”)]*|$)\s*/g) ?? [text];
 }

@@ -230,7 +230,7 @@ export default function Home() {
               </div>
               <ul className="space-y-4">
                 {sorted.slice(0, visible).map((result) => (
-                  <ResultCard key={result.id} result={result} onOpen={() => setSelected(result)} />
+                  <ResultCard key={result.id} result={result} query={searched.query} onOpen={() => setSelected(result)} />
                 ))}
               </ul>
               {visible < sorted.length && (

@@ -1,11 +1,13 @@
-import { cleanOcr, displayTitle, pageLabel, type SearchResult } from "@/lib/archive";
+import { cleanOcr, displayTitle, excerpt, pageLabel, type SearchResult } from "@/lib/archive";
+import { Highlight } from "./highlight";
 
 type ResultCardProps = {
   result: SearchResult;
+  query: string;
   onOpen: () => void;
 };
 
-export function ResultCard({ result, onOpen }: ResultCardProps) {
+export function ResultCard({ result, query, onOpen }: ResultCardProps) {
   return (
     <li>
       <button
@@ -42,7 +44,9 @@ export function ResultCard({ result, onOpen }: ResultCardProps) {
           )}
         </div>
 
-        <p className="line-clamp-3 text-sm leading-relaxed text-neutral-300">{cleanOcr(result.snippet)}</p>
+        <p className="line-clamp-3 text-sm leading-relaxed text-neutral-300">
+          <Highlight text={excerpt(cleanOcr(result.snippet), query)} query={query} />
+        </p>
       </button>
     </li>
   );

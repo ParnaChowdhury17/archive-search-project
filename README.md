@@ -6,8 +6,9 @@ https://archive-search-project.vercel.app.
 ## How it works
 
 1. The browser turns the query into a 384-number vector with
-   `Xenova/all-MiniLM-L6-v2` ([lib/embed.ts](lib/embed.ts)); the model downloads
-   once (~23 MB) and is cached.
+   `Xenova/all-MiniLM-L6-v2` ([lib/embed.ts](lib/embed.ts)). The library
+   (transformers.js 2.17.2) and the model (~23 MB) are served from `public/`,
+   so the site depends on no CDN; the browser caches them after the first visit.
 2. The page posts the query and vector to [`/api/search`](app/api/search/route.ts),
    which calls the Supabase function `search_archive`. It blends meaning
    (vector) and exact-word (full-text) matches and returns the best passage
